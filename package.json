@@ -1,0 +1,26 @@
+{
+  "name": "marketplace-fbs",
+  "private": true,
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "dev": "turbo dev",
+    "build": "turbo build",
+    "lint": "turbo lint",
+    "test": "turbo test",
+    "db:generate": "npm run db:generate -w @marketplace/api",
+    "db:migrate": "npm run db:migrate -w @marketplace/api",
+    "db:seed": "npm run db:seed -w @marketplace/api",
+    "db:studio": "npm run db:studio -w @marketplace/api"
+  },
+  "devDependencies": {
+    "turbo": "^2.3.3",
+    "typescript": "^5.7.2"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "packageManager": "npm@10.9.0"
+}

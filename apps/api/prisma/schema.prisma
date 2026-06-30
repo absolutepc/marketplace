@@ -1,0 +1,419 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  buyer
+  seller
+  seller_staff
+  moderator
+  admin
+}
+
+enum SellerStatus {
+  pending_payment
+  active
+  suspended
+}
+
+enum ProductStatus {
+  draft
+  moderation
+  published
+  rejected
+}
+
+enum OrderStatus {
+  created
+  paid
+  processing
+  shipped
+  delivered
+  completed
+  cancelled
+  refunded
+  dispute
+}
+
+enum SubOrderStatus {
+  created
+  paid
+  processing
+  shipped
+  delivered
+  completed
+  cancelled
+  refunded
+  dispute
+}
+
+enum PaymentStatus {
+  pending
+  succeeded
+  failed
+  cancelled
+}
+
+enum PaymentType {
+  order
+  seller_registration
+}
+
+enum LedgerEntryType {
+  sale
+  commission
+  payout
+  refund
+  registration_fee
+}
+
+model User {
+  id           String   @id @default(uuid())
+  email        String   @unique
+  passwordHash String   @map("password_hash")
+  role         UserRole @default(buyer)
+  firstName    String?  @map("first_name")
+  lastName     String?  @map("last_name")
+  phone        String?
+  isActive     Boolean  @default(true) @map("is_active")
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  sellerProfile       SellerProfile?
+  orders              Order[]
+  refreshTokens       RefreshToken[]
+  moderationLogs      ModerationLog[]
+  stockMovements      StockMovement[]
+
+  @@map("users")
+}
+
+model RefreshToken {
+  id        String   @id @default(uuid())
+  userId    String   @map("user_id")
+  token     String   @unique
+  expiresAt DateTime @map("expires_at")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("refresh_tokens")
+}
+
+model SellerProfile {
+  id            String       @id @default(uuid())
+  userId        String       @unique @map("user_id")
+  shopName      String       @map("shop_name")
+  legalType     String       @map("legal_type")
+  inn           String
+  status        SellerStatus @default(pending_payment)
+  registeredAt  DateTime?    @map("registered_at")
+  createdAt     DateTime     @default(now()) @map("created_at")
+  updatedAt     DateTime     @updatedAt @map("updated_at")
+
+  user                    User                       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  products                Product[]
+  subOrders               SubOrder[]
+  orderItems              OrderItem[]
+  registrationPayments    SellerRegistrationPayment[]
+  balance                 SellerBalance?
+  ledgerEntries           LedgerEntry[]
+  shipments               Shipment[]
+  dailyStats              DailySalesStat[]
+
+  @@index([status])
+  @@map("seller_profiles")
+}
+
+model SellerRegistrationPayment {
+  id                String        @id @default(uuid())
+  sellerId          String        @map("seller_id")
+  amount            Decimal       @db.Decimal(12, 2)
+  status            PaymentStatus @default(pending)
+  externalPaymentId String?       @map("external_payment_id")
+  idempotencyKey    String?       @unique @map("idempotency_key")
+  createdAt         DateTime      @default(now()) @map("created_at")
+  updatedAt         DateTime      @updatedAt @map("updated_at")
+
+  seller SellerProfile @relation(fields: [sellerId], references: [id], onDelete: Cascade)
+
+  @@index([sellerId])
+  @@map("seller_registration_payments")
+}
+
+model Category {
+  id        String   @id @default(uuid())
+  slug      String   @unique
+  name      String
+  parentId  String?  @map("parent_id")
+  isAdult   Boolean  @default(false) @map("is_adult")
+  sortOrder Int      @default(0) @map("sort_order")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  parent            Category?          @relation("CategoryTree", fields: [parentId], references: [id])
+  children          Category[]         @relation("CategoryTree")
+  products          Product[]
+  categoryCommissions CategoryCommission[]
+
+  @@map("categories")
+}
+
+model CategoryCommission {
+  id         String  @id @default(uuid())
+  categoryId String  @unique @map("category_id")
+  percent    Decimal @db.Decimal(5, 2)
+
+  category Category @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+
+  @@map("category_commissions")
+}
+
+model Product {
+  id          String        @id @default(uuid())
+  sellerId    String        @map("seller_id")
+  categoryId  String        @map("category_id")
+  title       String
+  description String
+  status      ProductStatus @default(draft)
+  createdAt   DateTime      @default(now()) @map("created_at")
+  updatedAt   DateTime      @updatedAt @map("updated_at")
+
+  seller          SellerProfile   @relation(fields: [sellerId], references: [id], onDelete: Cascade)
+  category        Category        @relation(fields: [categoryId], references: [id])
+  variants        ProductVariant[]
+  images          ProductImage[]
+  moderationLogs  ModerationLog[]
+
+  @@index([sellerId])
+  @@index([categoryId])
+  @@index([status])
+  @@map("products")
+}
+
+model ProductVariant {
+  id         String  @id @default(uuid())
+  productId  String  @map("product_id")
+  sku        String
+  price      Decimal @db.Decimal(12, 2)
+  stock      Int     @default(0)
+  attributes Json?
+
+  product        Product         @relation(fields: [productId], references: [id], onDelete: Cascade)
+  orderItems     OrderItem[]
+  stockMovements StockMovement[]
+
+  @@unique([productId, sku])
+  @@index([productId])
+  @@map("product_variants")
+}
+
+model ProductImage {
+  id        String @id @default(uuid())
+  productId String @map("product_id")
+  url       String
+  sortOrder Int    @default(0) @map("sort_order")
+
+  product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@index([productId])
+  @@map("product_images")
+}
+
+model StockMovement {
+  id            String   @id @default(uuid())
+  variantId     String   @map("variant_id")
+  userId        String   @map("user_id")
+  previousStock Int      @map("previous_stock")
+  newStock      Int      @map("new_stock")
+  reason        String
+  orderId       String?  @map("order_id")
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  variant ProductVariant @relation(fields: [variantId], references: [id], onDelete: Cascade)
+  user    User           @relation(fields: [userId], references: [id])
+
+  @@index([variantId])
+  @@map("stock_movements")
+}
+
+model ModerationLog {
+  id          String   @id @default(uuid())
+  productId   String   @map("product_id")
+  moderatorId String   @map("moderator_id")
+  action      String
+  reason      String?
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  product   Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+  moderator User    @relation(fields: [moderatorId], references: [id])
+
+  @@index([productId])
+  @@map("moderation_logs")
+}
+
+model Order {
+  id              String      @id @default(uuid())
+  buyerId         String      @map("buyer_id")
+  status          OrderStatus @default(created)
+  totalAmount     Decimal     @map("total_amount") @db.Decimal(12, 2)
+  shippingAddress Json        @map("shipping_address")
+  createdAt       DateTime    @default(now()) @map("created_at")
+  updatedAt       DateTime    @updatedAt @map("updated_at")
+
+  buyer            User                @relation(fields: [buyerId], references: [id])
+  subOrders        SubOrder[]
+  items            OrderItem[]
+  payments         Payment[]
+  statusHistory    OrderStatusHistory[]
+
+  @@index([buyerId])
+  @@index([status])
+  @@index([createdAt])
+  @@map("orders")
+}
+
+model SubOrder {
+  id       String         @id @default(uuid())
+  orderId  String         @map("order_id")
+  sellerId String         @map("seller_id")
+  status   SubOrderStatus @default(created)
+
+  order    Order         @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  seller   SellerProfile @relation(fields: [sellerId], references: [id])
+  items    OrderItem[]
+  shipment Shipment?
+
+  @@index([orderId])
+  @@index([sellerId])
+  @@index([status])
+  @@map("sub_orders")
+}
+
+model OrderItem {
+  id                      String  @id @default(uuid())
+  orderId                 String  @map("order_id")
+  subOrderId              String  @map("sub_order_id")
+  variantId               String  @map("variant_id")
+  sellerId                String  @map("seller_id")
+  quantity                Int
+  priceSnapshot           Decimal @map("price_snapshot") @db.Decimal(12, 2)
+  commissionRateSnapshot  Decimal @map("commission_rate_snapshot") @db.Decimal(5, 2)
+  commissionAmount        Decimal @map("commission_amount") @db.Decimal(12, 2)
+  sellerAmount            Decimal @map("seller_amount") @db.Decimal(12, 2)
+  productTitle            String  @map("product_title")
+
+  order   Order          @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  subOrder SubOrder      @relation(fields: [subOrderId], references: [id], onDelete: Cascade)
+  variant ProductVariant @relation(fields: [variantId], references: [id])
+  seller  SellerProfile  @relation(fields: [sellerId], references: [id])
+
+  @@index([orderId])
+  @@index([subOrderId])
+  @@index([sellerId])
+  @@map("order_items")
+}
+
+model Shipment {
+  id             String   @id @default(uuid())
+  subOrderId     String   @unique @map("sub_order_id")
+  sellerId       String   @map("seller_id")
+  trackingNumber String   @map("tracking_number")
+  carrier        String
+  shippedAt      DateTime @default(now()) @map("shipped_at")
+
+  subOrder SubOrder      @relation(fields: [subOrderId], references: [id], onDelete: Cascade)
+  seller   SellerProfile @relation(fields: [sellerId], references: [id])
+
+  @@map("shipments")
+}
+
+model OrderStatusHistory {
+  id        String      @id @default(uuid())
+  orderId   String      @map("order_id")
+  status    OrderStatus
+  note      String?
+  createdAt DateTime    @default(now()) @map("created_at")
+
+  order Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([orderId])
+  @@map("order_status_history")
+}
+
+model Payment {
+  id                String        @id @default(uuid())
+  orderId           String?       @map("order_id")
+  type              PaymentType
+  amount            Decimal       @db.Decimal(12, 2)
+  status            PaymentStatus @default(pending)
+  externalPaymentId String?       @map("external_payment_id")
+  idempotencyKey    String?       @unique @map("idempotency_key")
+  metadata          Json?
+  createdAt         DateTime      @default(now()) @map("created_at")
+  updatedAt         DateTime      @updatedAt @map("updated_at")
+
+  order Order? @relation(fields: [orderId], references: [id])
+
+  @@index([orderId])
+  @@map("payments")
+}
+
+model PlatformSettings {
+  id                       String  @id @default("default")
+  registrationFee          Decimal @map("registration_fee") @db.Decimal(12, 2)
+  defaultCommissionPercent Decimal @map("default_commission_percent") @db.Decimal(5, 2)
+  autoCompleteDays         Int     @default(14) @map("auto_complete_days")
+  updatedAt                DateTime @updatedAt @map("updated_at")
+
+  @@map("platform_settings")
+}
+
+model SellerBalance {
+  id          String  @id @default(uuid())
+  sellerId    String  @unique @map("seller_id")
+  available   Decimal @default(0) @db.Decimal(12, 2)
+  pending     Decimal @default(0) @db.Decimal(12, 2)
+  totalEarned Decimal @default(0) @map("total_earned") @db.Decimal(12, 2)
+
+  seller SellerProfile @relation(fields: [sellerId], references: [id], onDelete: Cascade)
+
+  @@map("seller_balances")
+}
+
+model LedgerEntry {
+  id          String          @id @default(uuid())
+  sellerId    String?         @map("seller_id")
+  type        LedgerEntryType
+  amount      Decimal         @db.Decimal(12, 2)
+  description String
+  orderId     String?         @map("order_id")
+  createdAt   DateTime        @default(now()) @map("created_at")
+
+  seller SellerProfile? @relation(fields: [sellerId], references: [id])
+
+  @@index([sellerId])
+  @@index([createdAt])
+  @@map("ledger_entries")
+}
+
+model DailySalesStat {
+  id                 String   @id @default(uuid())
+  date               DateTime @db.Date
+  sellerId           String?  @map("seller_id")
+  ordersCount        Int      @default(0) @map("orders_count")
+  gmv                Decimal  @default(0) @db.Decimal(14, 2)
+  platformCommission Decimal  @default(0) @map("platform_commission") @db.Decimal(14, 2)
+  registrationFees   Decimal  @default(0) @map("registration_fees") @db.Decimal(14, 2)
+
+  seller SellerProfile? @relation(fields: [sellerId], references: [id])
+
+  @@unique([date, sellerId])
+  @@index([date])
+  @@map("daily_sales_stats")
+}
